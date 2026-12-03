@@ -1,0 +1,15 @@
+{
+  "name": "zarok-log",
+  "description": "Zarok work log pane for Claude Code.",
+  "owner": {
+    "name": "Zarok",
+    "url": "https://zarok.app"
+  },
+  "plugins": [
+    {
+      "name": "zarok-log",
+      "source": "./",
+      "description": "A pane beside Claude Code with the project's work log."
+    }
+  ]
+}
