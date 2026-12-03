@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Inbox, Log, LogTask } from '../types'
+import type { Inbox, Log, LogTask, Today } from '../types'
 
 // The work log the zarok-worklog skill keeps in the project: Claude/tasks.json.
 // The pane shows it beside the conversation and rereads it after Claude touches
@@ -18,6 +18,9 @@ const EMPTY: Log = { found: false, agent: 'Claude', zarok: false, updated: '', t
 const OFF: Inbox = { on: false, folder: '', checked: '', taken: 0, problem: '' }
 const log = atom({ plugin: 'zarok-log', key: 'log' } as const, EMPTY, { shape: 'log-1' })
 const inbox = atom({ plugin: 'zarok-log', key: 'inbox' } as const, OFF, { shape: 'inbox-1' })
+const NONE: Today = { found: false, date: '', items: [] }
+const today = atom({ plugin: 'zarok-log', key: 'today' } as const, NONE, { shape: 'today-1' })
+const PLAN_EVERY = 10 // minutes between plan reads: the app lists reads in its AI history
 
 function clean(raw: unknown): Log {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
@@ -73,6 +76,22 @@ async function zarok($: EngineInterface, tool: string, args: Record<string, unkn
   throw Error('Zarok is not connected in Claude Code')
 }
 
+// Today's Zarok plan for the pane. zarok_ui_days is the card's own read (not listed in the app's AI history);
+// a client that does not offer it falls back to zarok_get_plan.
+async function loadToday($: EngineInterface): Promise<void> {
+  const date = day(0)
+  let items: { title: string; time: string; done: boolean }[] | undefined
+  try {
+    const r = await zarok($, 'zarok_ui_days', { from: date, days: 1 })
+    items = ((r.days as { items?: unknown[] }[] | undefined)?.[0]?.items ?? []) as typeof items
+  } catch {
+    try { items = ((await zarok($, 'zarok_get_plan', { date })).items ?? []) as typeof items } catch { /* Zarok is not connected here */ }
+  }
+  if (!items) return
+  const list = items.slice(0, 40).map(x => ({ title: String(x.title ?? '').slice(0, 120), time: String(x.time ?? ''), done: x.done === true }))
+  await update($, today, () => ({ found: true, date, items: list }))
+}
+
 async function poll($: EngineInterface): Promise<void> {
   const root = await $.session.root()
   if ((await $.store.get('inbox:' + root)) !== true) return
@@ -115,15 +134,19 @@ export const register: Register = on => {
     const isOn = (await $.store.get('inbox:' + root)) === true
     await update($, inbox, () => ({ ...OFF, on: isOn }))
     if (found?.found || isOn) void $.ui.open({ id: PANE, title: 'Work log' })
+    void loadToday($)
+    let tick = 0
     $.clock.every(60000, () => {
       void reload($)
       void poll($)
+      if (++tick % PLAN_EVERY === 0) void loadToday($)
     })
     return next(e)
   })
 
   on('command.run', { command: 'zarok-log' }, async $ => {
     const found = await reload($)
+    void loadToday($)
     await $.ui.open({ id: PANE, title: 'Work log' })
     return { text: found?.found ? 'Work log pane opened.' : 'No work log in this project yet. Ask Claude to keep a work log.' }
   })
@@ -145,7 +168,9 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
-    if (JSON.stringify(e).includes('Claude')) {
+    const said = JSON.stringify(e)
+    if (said.includes('zarok_apply_changes')) void loadToday($)
+    if (said.includes('Claude')) {
       const found = await reload($).catch(() => undefined)
       if (found?.found) void $.ui.open({ id: PANE, title: 'Work log' })
     }
@@ -156,42 +181,50 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     const l = await read($, log)
     const i = await read($, inbox)
-    const line = i.on
-      ? i.problem
-        ? 'Zarok inbox: ' + i.problem
-        : 'Zarok inbox on · folder Claude' + (i.taken ? ' · ' + i.taken + ' taken' : '') + (i.checked ? ' · checked ' + i.checked.slice(11, 16) : '')
-      : 'Zarok inbox off · /zarok-inbox takes tasks from your phone'
-    const box = <Text dimColor={!i.problem} color={i.problem ? 'yellow' : undefined}>{line}</Text>
-    if (!l.found) {
-      return (
-        <Box flexDirection="column">
-          {box}
-          <Text dimColor>No work log yet. Ask Claude: "keep a work log".</Text>
-        </Box>
-      )
+    const t = await read($, today)
+    // Terminal look: one mono column, rules of box-drawing lines cut to the pane's width.
+    const props = (e as { props?: { bodyColumns?: number } }).props
+    const w = Math.max(28, Math.min(80, props?.bodyColumns ?? 40))
+    const cut = (x: string, n: number) => (x.length > n ? x.slice(0, n - 1) + '…' : x)
+    const rule = (label: string, right = '') => '── ' + label + ' ' + '─'.repeat(Math.max(2, w - label.length - right.length - 5)) + (right ? ' ' + right : '')
+    const meter = (done: number, all: number, n: number) => {
+      const f = all ? Math.round((n * done) / all) : 0
+      return '█'.repeat(f) + '░'.repeat(n - f)
     }
-    const now = l.tasks.filter(t => t.status === 'doing' || t.status === 'todo')
-    const waiting = l.tasks.filter(t => t.status === 'waiting')
-    const done = l.tasks.filter(t => t.status === 'done').slice(-8).reverse()
-    const total = l.tasks.filter(t => t.status !== 'dropped').length
+    const date = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+    const tDone = t.items.filter(x => x.done).length
+    const now = l.tasks.filter(x => x.status === 'doing' || x.status === 'todo')
+    const waiting = l.tasks.filter(x => x.status === 'waiting')
+    const done = l.tasks.filter(x => x.status === 'done')
+    const total = l.tasks.filter(x => x.status !== 'dropped').length
+    const inboxLine = i.on
+      ? i.problem
+        ? '▲ Zarok inbox: ' + i.problem
+        : '● Zarok inbox on · folder Claude' + (i.taken ? ' · ' + i.taken + ' taken' : '') + (i.checked ? ' · ' + i.checked.slice(11, 16) : '')
+      : '○ Zarok inbox off · /zarok-inbox takes tasks from your phone'
     return (
       <Box flexDirection="column">
-        <Text bold>{l.agent} · {l.tasks.filter(t => t.status === 'done').length} of {total} done</Text>
-        {l.zarok && <Text dimColor>Tasks also go to the Zarok day plan</Text>}
-        {box}
-        <Text> </Text>
-        <Text bold>Now</Text>
-        {now.length === 0 && <Text dimColor>Nothing in progress</Text>}
-        {now.map(t => <Text>{t.status === 'doing' ? '▶ ' : '○ '}{t.title}</Text>)}
-        <Text> </Text>
-        <Text bold>Waiting for you</Text>
-        {waiting.length === 0 && <Text dimColor>Nothing</Text>}
-        {waiting.map(t => <Text color="yellow">! {t.title}{t.waiting_for ? ': ' + t.waiting_for : ''}</Text>)}
-        <Text> </Text>
-        <Text bold>Done</Text>
-        {done.length === 0 && <Text dimColor>Nothing yet</Text>}
-        {done.map(t => <Text dimColor>✓ {t.title}</Text>)}
-        {l.updated && <Text dimColor>Updated {l.updated.replace('T', ' ').slice(0, 16)}</Text>}
+        <Text bold color="claude" mono>▌ZAROK · {date}</Text>
+        {t.found && <Text mono>{meter(tDone, t.items.length, Math.max(8, w - 14))} {tDone}/{t.items.length}</Text>}
+        {t.found && <Text color="subtle" mono>{rule('TODAY')}</Text>}
+        {t.found && t.items.length === 0 && <Text dimColor mono>  nothing planned</Text>}
+        {t.items.slice(0, 12).map(x => (
+          <Text mono color={x.done ? 'success' : undefined} dimColor={x.done}>
+            {x.done ? ' ✓ ' : ' ○ '}{(x.time || '     ').padEnd(6)}{cut(x.title, w - 10)}
+          </Text>
+        ))}
+        {t.items.length > 12 && <Text dimColor mono>   +{t.items.length - 12} more</Text>}
+        <Text color="subtle" mono>{rule('CLAUDE · WORK LOG', l.found ? done.length + '/' + total : '')}</Text>
+        {!l.found && <Text dimColor>No work log yet. Ask Claude: "keep a work log".</Text>}
+        {l.found && <Text mono>{l.agent} · {done.length} of {total} done</Text>}
+        {l.found && l.zarok && <Text dimColor mono>Tasks also go to the Zarok day plan</Text>}
+        {l.found && now.length === 0 && waiting.length === 0 && <Text dimColor mono> nothing in progress</Text>}
+        {now.map(x => <Text mono color={x.status === 'doing' ? 'claude' : undefined}>{x.status === 'doing' ? ' ▶ ' : ' ○ '}{cut(x.title, w - 4)}</Text>)}
+        {waiting.map(x => <Text color="warning" mono>! {x.title}{x.waiting_for ? ': ' + x.waiting_for : ''}</Text>)}
+        {done.slice(-6).reverse().map(x => <Text color="success" dimColor mono> ✓ {cut(x.title, w - 4)}</Text>)}
+        <Text color="subtle" mono>{rule('INBOX')}</Text>
+        <Text mono color={i.problem ? 'warning' : i.on ? 'success' : undefined} dimColor={!i.on}>{inboxLine}</Text>
+        {l.updated && <Text dimColor mono>log updated {l.updated.replace('T', ' ').slice(0, 16)}</Text>}
       </Box>
     )
   })

@@ -24,7 +24,9 @@ In the desktop app: click + next to the prompt box, then Plugins, Add marketplac
 
 Ask Claude in a project: "keep a work log". The pane opens by itself when the project has a log. Open it any time with `/zarok-log`.
 
-The pane only reads files in your project. It sends nothing anywhere.
+When the Zarok connector is connected in Claude Code, the pane also shows today's Zarok plan at the top: a progress meter and the day's tasks with check marks, drawn in a terminal style with box-drawing rules. It reads the plan when the session starts, after Claude changes the plan and every ten minutes.
+
+The pane reads files in your project and, through the Zarok connector, your Zarok plan. It sends nothing anywhere else.
 
 ## Tasks from your phone
 

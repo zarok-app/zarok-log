@@ -1,6 +1,6 @@
 {
   "name": "zarok-log",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A pane beside Claude Code with the project's work log, and an inbox: tasks you put into the Zarok folder Claude on your phone start here.",
   "types": "./types/index.d.ts",
   "author": {

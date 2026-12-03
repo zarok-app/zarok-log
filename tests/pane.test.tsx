@@ -89,3 +89,28 @@ test('the inbox turns a new task in the Zarok folder Claude into a prompt, once'
   expect(await ui.find({ type: 'Text', text: /Zarok inbox on/ })).toBeDefined()
   await ui.unmount()
 })
+
+test('the pane draws today from Zarok in terminal style: meter, rules and check marks', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'zarok-log' } }))
+  on('clock.every', () => ({ value: {} }))
+  on('session.root', () => ({ value: '/' }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('fs.exists', () => ({ value: false }))
+  on('mcp.call', (_, e) => {
+    const x = e as { server: string; tool: string }
+    if (x.server !== 'claude.ai zarok' || x.tool !== 'zarok_ui_days') return { value: { isError: true, content: [] } }
+    return { value: { content: [], structuredContent: { days: [{ items: [{ title: 'Morning run', time: '07:30', done: true }, { title: 'Project call', time: '10:30', done: false }] }] } } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await new Promise(r => setTimeout(r, 50))
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /1\/2$/ }))?.text).toContain('█')
+  expect(await ui.find({ type: 'Text', text: /── TODAY ─/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /Morning run/ }))?.text).toBe(' ✓ 07:30 Morning run')
+  expect((await ui.find({ type: 'Text', text: /Project call/ }))?.text).toBe(' ○ 10:30 Project call')
+  await ui.unmount()
+})
