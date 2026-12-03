@@ -26,6 +26,16 @@ Ask Claude in a project: "keep a work log". The pane opens by itself when the pr
 
 The pane only reads files in your project. It sends nothing anywhere.
 
+## Tasks from your phone
+
+Turn on the inbox in a project with `/zarok-inbox`. Then create a folder named **Claude** in the Zarok app and put a task into it. While a Claude Code session with this project is open, the task starts there within a minute:
+
+- you see a notice, and Claude works on the task, keeping the work log;
+- when it is done, the task is ticked in Zarok and its result is in the history;
+- if Claude needs you, the question goes into the task's note and under "Waiting for you".
+
+The inbox needs the Zarok connector in Claude Code, signed in to the same Zarok account as your phone. It looks at the folder Claude only, a week back and a week ahead. Claude Code's own permission rules still apply to every step. Run `/zarok-inbox` again to turn it off.
+
 ## License
 
 MIT
